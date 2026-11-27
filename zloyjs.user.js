@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZloyJS
 // @namespace    supermixer
-// @version      2.3
+// @version      2.4
 // @description  ИИ-исследователь страниц: чат с OpenAI-совместимым API, инструменты (JS, DOM, сеть), вкладка «Находки». Работает на любом сайте, CSP не мешает.
 // @author       Чебупель комнатный
 // @match        *://*/*
@@ -2779,7 +2779,10 @@
     // drag стартует на mousedown (button 2) — contextmenu в Chrome тоже на mousedown,
     // но на части страниц его перехватывают раньше; поэтому давим меню и на fab, и на document
     const blockMenu = (ev) => {
-      if (fab && fab.__smxRmb) { ev.preventDefault(); ev.stopPropagation(); }
+      if (fab && (fab.__smxRmb || fab.__smxJustDragged)) {
+        ev.preventDefault(); ev.stopPropagation();
+        fab.__smxJustDragged = false; // гасим ровно одно меню (то, что после mouseup)
+      }
     };
     fab.addEventListener('contextmenu', blockMenu);
     document.addEventListener('contextmenu', blockMenu, true); // capture: меню не покажется, пока держим ПКМ на кружке
@@ -2805,6 +2808,7 @@
         document.removeEventListener('mouseup', up);
         if (fab) fab.__smxRmb = false;
         if (moved) {
+          fab.__smxJustDragged = true; // подавить контекстное меню, которое всплывёт после отпускания ПКМ
           const r = fab.getBoundingClientRect();
           try { GM_setValue(FAB_POS_KEY, JSON.stringify({ left: Math.round(r.left), top: Math.round(r.top) })); } catch (e) { /* квота */ }
           toast('Позиция кружка сохранена');
