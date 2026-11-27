@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZloyJS
 // @namespace    supermixer
-// @version      2.1
+// @version      2.2
 // @description  ИИ-исследователь страниц: чат с OpenAI-совместимым API, инструменты (JS, DOM, сеть), вкладка «Находки». Работает на любом сайте, CSP не мешает.
 // @author       Чебупель комнатный
 // @match        *://*/*
@@ -31,9 +31,12 @@
  * Вкладки:
  *   AI       — чат с моделью; ИИ сам исследует страницу (JS, DOM, сеть, replay).
  *   Находки  — артефакты, которые ИИ сохраняет (save_finding) + свои.
+ *   Инджекты — CSS/HTML/JS-инжекты с автоприменением на странице.
+ *   Логи     — только при включённой отладке (⚙ → «Отладка»).
  *
  * Запросы к API идут через GM_xmlhttpRequest — CSP и CORS страницы
  * не действуют. Настройки (⚙): Base URL / ключ / модель.
+ * Кружок ⚗ можно перетащить ПКМ — позиция запоминается для всех сайтов.
  * ========================================================================== */
 (() => {
   'use strict';
@@ -143,11 +146,22 @@
   const LOGS_LIMIT = 500;
   const LOGS_KEY = 'supermixer_dbglog';
   let dbgLog = [];
+  // отладка опциональна (⚙ → «Отладка»): без неё dbg() не пишет ничего.
+  // Кеш читаем лениво: aiCfg объявлен ниже, а dbg нужен раньше.
+  let dbgEnabled = null;
+  function isDebugEnabled() {
+    if (dbgEnabled == null) {
+      try { dbgEnabled = !!JSON.parse(GM_getValue('supermixer_ai_cfg', '{}') || '{}').debug; }
+      catch (e) { dbgEnabled = false; }
+    }
+    return dbgEnabled;
+  }
   let renderLogs = null; // пересборка вкладки «Логи», если открыта
   let logSaveTimer = null;
   let logsRenderTimer = null;
-  try { const stored = JSON.parse(GM_getValue(LOGS_KEY, '[]') || '[]'); dbgLog = Array.isArray(stored) ? stored : []; } catch (e) { dbgLog = []; }
+  if (isDebugEnabled()) { try { const stored = JSON.parse(GM_getValue(LOGS_KEY, '[]') || '[]'); dbgLog = Array.isArray(stored) ? stored : []; } catch (e) { dbgLog = []; } }
   function dbg(type, text, data) {
+    if (!isDebugEnabled()) return;
     if (!Array.isArray(dbgLog)) dbgLog = [];
     let d = '';
     if (data != null) {
@@ -2191,6 +2205,7 @@
       h('option', { value: 'en' }, 'English'));
     langSel.value = aiCfg.language === 'en' ? 'en' : 'ru';
     const sugChk = h('input', { type: 'checkbox' }); sugChk.checked = aiCfg.suggestions !== false;
+    const debugChk = h('input', { type: 'checkbox' }); debugChk.checked = !!aiCfg.debug;
     const promptTa = h('textarea', { rows: 8, style: 'width:100%;font:11px monospace;background:#0e1013;color:#cfd6e4;border:1px solid #2a2e34;border-radius:6px;padding:6px' });
     promptTa.value = aiCfg.systemPrompt || ''; promptTa.placeholder = 'Пусто = дефолтный промпт + переключатели агентности ниже';
     const promptReset = h('button', { class: 'smx-btn' }, 'Сбросить к дефолту');
@@ -2208,6 +2223,7 @@
       h('div', {}, h('label', { style: 'display:flex;gap:6px;align-items:center;font:11px monospace;color:#cfd6e4' }, proChk, 'Проактивно предлагать инъекции')),
       h('div', { class: 'smx-muted', text: 'Язык ответов' }), langSel,
       h('div', {}, h('label', { style: 'display:flex;gap:6px;align-items:center;font:11px monospace;color:#cfd6e4' }, sugChk, 'Кнопки-варианты ответов (suggest_replies)')),
+      h('div', {}, h('label', { style: 'display:flex;gap:6px;align-items:center;font:11px monospace;color:#cfd6e4' }, debugChk, 'Отладка (вкладка «Логи»)')),
       h('div', { class: 'smx-muted', text: 'Лимит раундов инструментов (120 по умолчанию)' }), roundsIn,
       hr(),
       h('div', { class: 'smx-muted', text: 'Системный промпт (пусто = дефолт; полностью перекрывает переключатели выше)' }), promptTa, promptReset
@@ -2255,7 +2271,9 @@
         aiCfg.proactivity = proChk.checked;
         aiCfg.language = langSel.value;
         aiCfg.suggestions = sugChk.checked;
+        aiCfg.debug = debugChk.checked;
         aiCfg.systemPrompt = promptTa.value.trim();
+        dbgEnabled = !!aiCfg.debug; // обновить кеш флага отладки
         GM_setValue(AI_STORAGE, JSON.stringify(aiCfg));
         document.querySelectorAll('.smx-modal-bg').forEach(m => m.remove());
         toast('Настройки сохранены'); renderTab();
@@ -2650,7 +2668,8 @@
     netBadge = h('span', { class: 'smx-badge', text: String(netLog.length), title: 'перехвачено запросов' });
     findingsBadge = h('span', { class: 'smx-badge', text: String(findings.length), title: 'находок' });
 
-    const tabList = [['ai', 'AI'], ['findings', 'Находки'], ['injects', 'Инджекты'], ['logs', 'Логи']];
+    const tabList = [['ai', 'AI'], ['findings', 'Находки'], ['injects', 'Инджекты']];
+    if (isDebugEnabled()) tabList.push(['logs', 'Логи']);
     const tabEls = tabList.map(([id, label]) => {
       const el = h('div', { class: 'smx-tab', text: label });
       el.addEventListener('click', () => { activeTab = id; renderTab(); });
@@ -2717,26 +2736,71 @@
 
   let fab = null;
   const FAB_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ff2e4d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"/><path d="M10 3v6.3L4.7 18A2 2 0 0 0 6.5 21h11a2 2 0 0 0 1.8-3L14 9.3V3"/><path d="M7.5 15h9"/></svg>';
+  const FAB_POS_KEY = 'supermixer_fab_pos';
+
+  // сохранённая позиция с clamp в текущий вьюпорт (маленький экран не уронит кружок за край)
+  function fabSavedPos() {
+    try {
+      const p = JSON.parse(GM_getValue(FAB_POS_KEY, 'null') || 'null');
+      if (!p || typeof p.left !== 'number' || typeof p.top !== 'number') return null;
+      return {
+        left: Math.min(Math.max(4, p.left), Math.max(4, window.innerWidth - 40)),
+        top: Math.min(Math.max(4, p.top), Math.max(4, window.innerHeight - 40))
+      };
+    } catch (e) { return null; }
+  }
+
   function ensureFab() {
     if (fab || !document.body) return;
     // стили для fab — инлайн, не зависят от CSS панели
     fab = h('div', {
-      title: 'ZloyJS (Ctrl+Shift+S)',
+      title: 'ZloyJS (Ctrl+Shift+S). ПКМ+движение — переместить',
       style: 'position:fixed;top:10px;right:10px;width:36px;height:36px;' +
         'background:linear-gradient(160deg,#23262c,#000);' +
         'border:2px solid #dc143c;border-radius:50%;cursor:pointer;z-index:2147483645;' +
         'display:flex;align-items:center;justify-content:center;opacity:.7;' +
         'box-shadow:0 0 14px #dc143c88;transition:opacity .15s,box-shadow .15s'
     });
+    const pos = fabSavedPos();
+    if (pos) { fab.style.left = pos.left + 'px'; fab.style.top = pos.top + 'px'; fab.style.right = 'auto'; }
     fab.innerHTML = FAB_SVG;
     fab.addEventListener('mouseenter', () => fab.style.opacity = '1');
     fab.addEventListener('mouseleave', () => fab.style.opacity = '.6');
     fab.addEventListener('click', () => {
+      if (fab && fab.__smxDragged) { fab.__smxDragged = false; return; } // это был drag, не клик
       // импульс из иконки: fab схлопывается в точку — панель разворачивается из неё
       fab.style.transition = 'transform .18s cubic-bezier(.4,0,1,1), opacity .18s';
       fab.style.transform = 'scale(.2) rotate(90deg)';
       fab.style.opacity = '0';
       fab._openTimer = setTimeout(() => { if (fab) fab._openTimer = null; fab && fab.remove(); fab = null; buildPanel(); }, 160);
+    });
+
+    // ПКМ + движение = перемещение кружка; позиция запоминается глобально (GM_setValue)
+    fab.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault();
+      const startX = ev.clientX, startY = ev.clientY;
+      const rect = fab.getBoundingClientRect();
+      let moved = false;
+      const move = (e) => {
+        const dx = e.clientX - startX, dy = e.clientY - startY;
+        if (!moved && Math.abs(dx) < 5 && Math.abs(dy) < 5) return;
+        moved = true;
+        fab.__smxDragged = true;
+        fab.style.right = 'auto';
+        fab.style.left = Math.min(Math.max(4, rect.left + dx), Math.max(4, window.innerWidth - 40)) + 'px';
+        fab.style.top = Math.min(Math.max(4, rect.top + dy), Math.max(4, window.innerHeight - 40)) + 'px';
+      };
+      const up = () => {
+        document.removeEventListener('mousemove', move);
+        document.removeEventListener('mouseup', up);
+        if (moved) {
+          const r = fab.getBoundingClientRect();
+          try { GM_setValue(FAB_POS_KEY, JSON.stringify({ left: Math.round(r.left), top: Math.round(r.top) })); } catch (e) { /* квота */ }
+          toast('Позиция кружка сохранена');
+        }
+      };
+      document.addEventListener('mousemove', move);
+      document.addEventListener('mouseup', up);
     });
     document.body.appendChild(fab);
   }
