@@ -29,7 +29,6 @@
 
 - `zloyjs.user.js` — сам скрипт.
 - `CHANGELOG.md` — журнал изменений.
-- `legacy/` — старые версии (bookmarklet-версия SuperMixer, Cloudflare Worker с Telegram-интеграцией).
 
 ## Лицензия
 
