@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZloyJS
 // @namespace    supermixer
-// @version      2.6
+// @version      2.7
 // @description  ИИ-исследователь страниц: чат с OpenAI-совместимым API, инструменты (JS, DOM, сеть), вкладка «Находки». Работает на любом сайте, CSP не мешает.
 // @author       Чебупель комнатный
 // @match        *://*/*
@@ -1697,15 +1697,9 @@
   const pendingImages = []; // dataURL скриншотов для следующего запроса
   let thinkTrail = []; // [{html}] — живая лента вызовов инструментов текущего раунда
   let aiLiveRef = null; // { log, input, attachActions } — точка входа в живой UI
-  let aiDraft = ''; // черновик запроса — переживает пересборку панели и перезагрузку
+  let aiDraft = ''; // черновик запроса: живёт до перезагрузки страницы; переживает пересборку панели
   let aiSuggestions = null; // кнопки-варианты (suggest_replies) к последнему ответу агента
-  try { aiDraft = String(GM_getValue('supermixer_draft', '') || ''); } catch (e) { /* ignore */ }
-  function saveDraft() {
-    try {
-      if (aiDraft) GM_setValue('supermixer_draft', aiDraft.slice(0, 10000));
-      else GM_deleteValue('supermixer_draft');
-    } catch (e) { /* ignore */ }
-  }
+  try { GM_deleteValue('supermixer_draft'); } catch (e) { /* чистим стор от старого персиста черновика */ }
 
   /* --- markdown-lite + подсветка кода (модульный уровень) ------------------ */
 
@@ -2123,7 +2117,6 @@
         refreshLiveChat();
         input.value = histMsg && typeof histMsg.content === 'string' ? histMsg.content : '';
         aiDraft = input.value;
-        saveDraft();
         input.focus();
       });
       regenBtn.addEventListener('click', () => {
@@ -2148,8 +2141,6 @@
     rerunGlobal = rerun;
 
     // черновик запроса: переживает переключение вкладок и пересборку панели
-    input.addEventListener('input', () => { aiDraft = input.value; saveDraft(); });
-    input.addEventListener('change', () => { aiDraft = input.value; saveDraft(); });
 
     let lastEnter = 0;
     async function converse() {
@@ -2162,7 +2153,6 @@
       input.value = '';
       aiDraft = '';
       aiSuggestions = null; // старые варианты сбрасываем — пользователь задал свой вопрос
-      saveDraft();
       aiHistory.push({ role: 'user', content: q });
       chatVer++; dirty.chat = true;
       refreshLiveChat();

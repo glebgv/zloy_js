@@ -2,6 +2,8 @@
 
 ИИ-исследователь страниц — userscript для Tampermonkey/Violentmonkey. Работает на любом сайте: CSP и CORS страницы не мешают (запросы идут через `GM_xmlhttpRequest`).
 
+![ZloyJS](docs/screenshot.png)
+
 ## Что умеет
 
 - **Чат с AI** — OpenAI-совместимый API (OpenAI, DeepSeek, OpenRouter, Anthropic-совместимые прокси, Ollama на localhost).
