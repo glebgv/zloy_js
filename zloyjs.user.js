@@ -1192,6 +1192,30 @@
     return modal;
   }
 
+  // confirm в стиле приложения (нативный confirm блокирует вкладку и выглядит чужеродно)
+  // Возвращает Promise<boolean>. Кнопки: Cancel (возвращает false) + основная danger.
+  function styledConfirm(title, text, okLabel) {
+    return new Promise(resolve => {
+      const done = (v) => { bg.remove(); resolve(v); };
+      const body = h('div', { class: 'smx-modal-body' },
+        h('div', { text, style: 'color:#cfd6e4;white-space:pre-wrap' }));
+      const bg = h('div', { class: 'smx-modal-bg' });
+      const modal = h('div', { class: 'smx-modal', style: 'width:400px' },
+        h('div', { class: 'smx-modal-head' },
+          h('span', { class: 'smx-title', text: title }),
+          h('span', { class: 'smx-spacer' }),
+          h('button', { class: 'smx-btn', onclick: () => done(false) }, '✕')),
+        body,
+        h('div', { class: 'smx-modal-head' },
+          h('button', { class: 'smx-btn', onclick: () => done(false) }, 'Отмена'),
+          h('button', { class: 'smx-btn', style: 'border-color:#dc143c;color:#ff5c74', onclick: () => done(true) }, okLabel || 'ОК'))
+      );
+      bg.append(modal);
+      bg.addEventListener('click', (ev) => { if (ev.target === bg) done(false); });
+      document.body.appendChild(bg);
+    });
+  }
+
   /* ------------------------------------------------------------------- AI */
 
   const AI_STORAGE = 'supermixer_ai_cfg';
@@ -2151,10 +2175,10 @@
 
     // новая сессия: полный сброс чата (находки/инжекты/логи не трогаем)
     const newSession = h('button', { class: 'smx-btn', title: 'Очистить историю чата и начать новую сессию (находки и инжекты сохранятся)' }, '⟲');
-    newSession.addEventListener('click', () => {
+    newSession.addEventListener('click', async () => {
       if (aiBusy) { toast('Дождись окончания раунда или нажми ■'); return; }
       if (aiHistory.length <= 1) { toast('История уже пуста'); return; }
-      if (!confirm('Начать новую сессию? История чата будет очищена (находки, инжекты и логи останутся).')) return;
+      if (!await styledConfirm('Новая сессия', 'Начать новую сессию? История чата будет очищена (находки, инжекты и логи останутся).', 'Начать')) return;
       abortTools(); // страховка от хвостов
       aiHistory.length = 0;
       aiHistory.push({ role: 'system', content: SYSTEM_PROMPT });
@@ -2264,7 +2288,9 @@
         const data = tryJSON(text);
         if (ok && data && data.choices) {
           const reply = (data.choices[0].message && data.choices[0].message.content) || '';
-          testOut.textContent = '✓ Подключение ОК — модель "' + model + '" ответила: ' + JSON.stringify(shortStr(reply, 80));
+          testOut.textContent = reply
+            ? '✓ Подключение ОК — модель "' + model + '" ответила: ' + JSON.stringify(shortStr(reply, 80))
+            : '✓ Подключение ОК — модель "' + model + '" доступна (пустой ответ на ping — норма при max_tokens=5)';
           testOut.style.color = '#4ade80';
         } else {
           testOut.textContent = '✗ HTTP ' + status + ': ' + shortStr(text, 300);
@@ -2629,11 +2655,11 @@
         const toggle = h('button', { class: 'smx-btn smx-mini' },
           isJs ? { title: inj.enabled ? 'JS выключается только до перезагрузки: выполненный код не откатывается' : 'Включить (выполнить заново)' } : {},
           toggleLabel());
-        toggle.addEventListener('click', (ev) => {
+        toggle.addEventListener('click', async (ev) => {
           ev.stopPropagation();
           if (isJs && inj.enabled) {
             // честный выкл для JS: узел удалим, но выполненный код продолжает работать
-            if (!confirm('JS-код уже выполнен и не откатывается. Выключить (перестанет применяться после перезагрузки)?')) return;
+            if (!await styledConfirm('Выключить JS-инжект?', 'JS-код уже выполнен и не откатывается. Выключить (перестанет применяться после перезагрузки)?', 'Выключить')) return;
           }
           inj.enabled = !inj.enabled;
           if (inj.enabled) applyInject(inj); else removeInjectFromDom(inj.id);
