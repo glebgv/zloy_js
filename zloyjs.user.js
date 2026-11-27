@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZloyJS
 // @namespace    supermixer
-// @version      2.0
+// @version      2.1
 // @description  ИИ-исследователь страниц: чат с OpenAI-совместимым API, инструменты (JS, DOM, сеть), вкладка «Находки». Работает на любом сайте, CSP не мешает.
 // @author       Чебупель комнатный
 // @match        *://*/*
@@ -964,6 +964,10 @@
       background: linear-gradient(180deg, #0e1013ee, #000000cc); border: 1px solid #2a2e34;
       border-radius: 10px; padding: 8px;
       box-shadow: inset 0 2px 8px #000000cc; }
+    .smx-suggest { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+    .smx-suggest button { background: #1c2026; color: #cfd6e4; border: 1px solid #39404a;
+      border-radius: 14px; padding: 4px 12px; font: 11px/1.4 monospace; cursor: pointer; }
+    .smx-suggest button:hover { border-color: #dc143c; color: #fff; background: #26161a; }
     .smx-msg { padding: 7px 10px; border-radius: 9px; white-space: pre-wrap; word-break: break-word;
       background: #17191dd9; border: 1px solid #2e3238; color: #d8dce2;
       box-shadow: inset 0 1px 0 #ffffff0d;
@@ -1166,6 +1170,26 @@
     try { return JSON.parse(GM_getValue(AI_STORAGE, null) || 'null') || {}; } catch (e) { return {}; }
   })();
 
+  // Эффективный system-промпт: кастомный (если задан) или дефолт + патчи агентности из aiCfg.
+  function effectiveSystemPrompt() {
+    const custom = String(aiCfg.systemPrompt || '').trim();
+    if (custom) return custom;
+    let p = SYSTEM_PROMPT;
+    const patches = [];
+    if (aiCfg.autonomy === 'expand')
+      patches.push('Исследуй не только буквально то, о чём спросили, но и смежные полезные направления в рамках задачи.');
+    if (aiCfg.proactivity === false)
+      patches.push('НЕ предлагай инъекции и изменения страницы сам (правило 11 не действует) — только по явной просьбе.');
+    if (aiCfg.language === 'en')
+      patches.push('Отвечай на английском.');
+    if (aiCfg.suggestions === false) {
+      const i = p.indexOf('\n13.');
+      if (i > -1) p = p.slice(0, i); // убрать правило про suggest_replies
+    }
+    if (patches.length) p += '\n' + patches.join('\n');
+    return p;
+  }
+
   const SYSTEM_PROMPT =
     'Ты — ZloyJS, ИИ-агент-исследователь веб-страниц (userscript в браузере пользователя). ' +
     'Твоя задача — добывать информацию о текущей странице по запросам пользователя (тестирование/поиск/разведка). ' +
@@ -1198,7 +1222,11 @@
     'добавить панель/кнопку для собранных данных, пометить дубликаты, скрыть мешающий контент, ' +
     'сделать быструю форму вместо заполнения нативной. Формула: «Могу <что именно> прямо на странице — сделать?» ' +
     'Одно конкретное предложение, без самодеятельности.\n' +
-    '12. В конце можешь ОДНИМ предложением предложить очевидное следующее действие — но не делай его сам.';
+    '12. В конце можешь ОДНИМ предложением предложить очевидное следующее действие — но не делай его сам.\n' +
+    '13. После каждого содержательного ответа вызывай инструмент suggest_replies с 2-4 короткими ' +
+    '(до ~60 символов) вариантами следующего запроса пользователя — по контексту сделанной работы. ' +
+    'Формулировки как от лица пользователя («Покажи найденные токены», «Сделай панель с этими данными»). ' +
+    'Не вызывай после коротких приветствий/уточнений.';
 
   function toolDef(name, desc, props, required) {
     return { type: 'function', function: { name, description: desc, parameters: { type: 'object', properties: props, required: required || [] } } };
@@ -1239,6 +1267,10 @@
         data: { type: 'object', description: 'Данные находки (JSON)' }
       },
       ['title', 'data']),
+    toolDef('suggest_replies',
+      'Показать пользователю кнопки-варианты следующего запроса под твоим ответом. Вызывай после каждого содержательного ответа.',
+      { items: { type: 'array', items: { type: 'string' }, description: '2-4 коротких (до ~60 симв.) варианта следующего шага, формулировка от лица пользователя' } },
+      ['items']),
     toolDef('save_snippet',
       'Сохранить созданный тобой код (инъекции CSS/HTML/JS, скрипты, функции) как сниппет во вкладку «Находки» — отдельный файл с кодом, который можно скачать. Вызывай для КАЖДОЙ инъекции, которую применил или подготовил: чтобы код не потерялся и был переиспользуем.',
       {
@@ -1404,6 +1436,16 @@
             note: args.note || ''
           }, 'ai');
           return { saved: true, id, note: 'Сниппет сохранён во вкладку «Находки» (тип code)' };
+        }
+        case 'suggest_replies': {
+          // кнопки-варианты под последним ответом; в историю модели НЕ пишем
+          const items = Array.isArray(args.items) ? args.items
+            .map(s => String(s || '').trim().slice(0, 120))
+            .filter(Boolean).slice(0, 4) : [];
+          if (!items.length) return { error: 'suggest_replies: нужен массив items (1-4 коротких варианта следующего запроса)' };
+          aiSuggestions = items;
+          dbg('tool', 'suggest_replies: ' + items.length + ' варианта(ов)');
+          return { ok: true, note: 'Варианты показаны пользователю кнопками под ответом' };
         }
         case 'read_file': {
           // поиск по заголовку находки и имени файла (title = имя без расширения)
@@ -1603,6 +1645,7 @@
   let thinkTrail = []; // [{html}] — живая лента вызовов инструментов текущего раунда
   let aiLiveRef = null; // { log, input, attachActions } — точка входа в живой UI
   let aiDraft = ''; // черновик запроса — переживает пересборку панели и перезагрузку
+  let aiSuggestions = null; // кнопки-варианты (suggest_replies) к последнему ответу агента
   try { aiDraft = String(GM_getValue('supermixer_draft', '') || ''); } catch (e) { /* ignore */ }
   function saveDraft() {
     try {
@@ -1696,6 +1739,27 @@
 
   // Полный перерендер чата из aiHistory + лента инструментов + лоадер.
   // Единый источник правды: что в aiHistory — то на экране.
+  // кнопки-варианты (suggest_replies) — под последним ответом, клик = отправка запроса
+  function renderSuggestions(log) {
+    if (!log) return;
+    log.querySelectorAll(':scope > .smx-suggest').forEach(n => n.remove());
+    if (!aiSuggestions || !aiSuggestions.length || aiBusy) return;
+    const wrap = h('div', { class: 'smx-suggest' });
+    aiSuggestions.forEach(text => {
+      const b = h('button', { text });
+      b.addEventListener('click', () => {
+        if (aiBusy) return;
+        if (aiLiveRef && aiLiveRef.log === log && aiLiveRef.input) {
+          aiLiveRef.input.value = text;
+          aiLiveRef.input.dispatchEvent(new Event('change'));
+          if (aiLiveRef.input.__smxSend) aiLiveRef.input.__smxSend();
+        }
+      });
+      wrap.append(b);
+    });
+    log.append(wrap);
+  }
+
   function renderChatInto(log, attachActions, onEditRegen) {
     const wasAtBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     // сбрасываем _el: старые DOM-узлы больше не нужны, пусть GC их соберёт
@@ -1728,6 +1792,7 @@
     });
 
     appendTailWidgets(log);
+    renderSuggestions(log);
     log.__smxCount = aiHistory.filter(m => m.role !== 'system').length;
 
     if (wasAtBottom) log.scrollTop = log.scrollHeight;
@@ -1746,7 +1811,8 @@
     const isAborted = () => abortedGlobal || toolAborted;
     try {
       let roundsDone = 0;
-      for (let round = 0; round < 120 && !isAborted(); round++) {
+      const roundLimit = Number(aiCfg.roundLimit) || 120;
+      for (let round = 0; round < roundLimit && !isAborted(); round++) {
         roundsDone = round;
         let msg;
         try { msg = await aiRequest(); }
@@ -1808,7 +1874,7 @@
         let note;
         if (abortedGlobal) note = 'Остановлено пользователем';
         else if (toolAborted) note = 'Инструменты прерваны (Stop) — ответ не получен.';
-        else if (roundsDone >= 119) note = 'Достигнут лимит раундов инструментов (120) без финального ответа модели. Результаты — в ленте вызовов выше; спроси «итоги?» чтобы получить сводку.';
+        else if (roundsDone >= (Number(aiCfg.roundLimit) || 120) - 1) note = 'Достигнут лимит раундов инструментов (' + (Number(aiCfg.roundLimit) || 120) + ') без финального ответа модели. Результаты — в ленте вызовов выше; спроси «итоги?» чтобы получить сводку.';
         else note = 'Модель завершилась без текстового ответа. Результаты инструментов — в ленте выше; спроси «итоги?» чтобы получить сводку.';
         aiHistory.push({ role: 'error', content: note });
         chatVer++; dirty.chat = true;
@@ -1827,6 +1893,7 @@
       // затем досохраняем всё, что накопил раунд
       setBusy(false);
       thinkTrail = [];
+      aiSuggestions = null; // варианты даёт только финальный suggest_replies текущего раунда
       pendingImages.length = 0; // тяжёлые dataURL не переживают раунд
       try { persistNow(); } catch (e) { /* ignore */ }
       refreshLiveChat(); // страховка
@@ -1879,6 +1946,7 @@
         }
       }
       appendTailWidgets(log);
+      renderSuggestions(log);
       log.__smxCount = historyMsgs.length; // сколько сообщений уже нарисовано
       if (wasAtBottom) log.scrollTop = log.scrollHeight;
       return true;
@@ -1929,6 +1997,8 @@
     // изображения прикрепляем к последнему user-сообщению (формат OpenAI vision)
     // служебные роли (error) — только для UI, в API не идут
     const messages = aiHistory.filter(m => ['system', 'user', 'assistant', 'tool'].includes(m.role)).slice();
+    // агентность могла измениться в настройках после старта сессии — освежаем system
+    if (messages.length) messages[0] = { role: 'system', content: effectiveSystemPrompt() };
     if (pendingImages.length && messages.length > 1) {
       const lastIdx = (() => { for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === 'user') return i; return -1; })();
       if (lastIdx > -1 && typeof messages[lastIdx].content === 'string') {
@@ -2038,6 +2108,7 @@
       if (!aiCfg.baseUrl || !aiCfg.key || !aiCfg.model) { openSettings(); return; }
       input.value = '';
       aiDraft = '';
+      aiSuggestions = null; // старые варианты сбрасываем — пользователь задал свой вопрос
       saveDraft();
       aiHistory.push({ role: 'user', content: q });
       chatVer++; dirty.chat = true;
@@ -2047,6 +2118,7 @@
 
     send.addEventListener('click', converse);
     input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') converse(); });
+    input.__smxSend = converse; // кнопки-варианты (suggest_replies) дергают сабмит
 
     // новая сессия: полный сброс чата (находки/инжекты/логи не трогаем)
     const newSession = h('button', { class: 'smx-btn', title: 'Очистить историю чата и начать новую сессию (находки и инжекты сохранятся)' }, '⟲');
@@ -2058,6 +2130,7 @@
       aiHistory.length = 0;
       aiHistory.push({ role: 'system', content: SYSTEM_PROMPT });
       thinkTrail = [];
+      aiSuggestions = null;
       pendingImages.length = 0;
       chatVer++; dirty.chat = true;
       try {
@@ -2080,7 +2153,7 @@
     container.append(log, h('div', { class: 'smx-inputrow' }, newSession, input, send, stop));
 
     // регистрируем живой UI: теперь rerun всегда рисует в актуальный log
-    aiLiveRef = { log, attachActions: attachMsgActions };
+    aiLiveRef = { log, attachActions: attachMsgActions, input, send };
 
     // восстановление UI из aiHistory (первая загрузка или пересборка панели).
     // chatRestored: ранний init уже вызывал restoreChat; повторный вызов здесь
@@ -2107,12 +2180,37 @@
     const modelIn = h('input', { value: aiCfg.model || 'deepseek-chat', placeholder: 'deepseek-chat' });
     const tempIn = h('input', { value: String(aiCfg.temperature != null ? aiCfg.temperature : 0.2) });
     const maxIn = h('input', { value: String(aiCfg.maxTokens || 4096) });
+    const roundsIn = h('input', { value: String(aiCfg.roundLimit || 120) });
+    const autoSel = h('select', {},
+      h('option', { value: 'strict' }, 'Ровно то, о чём спросили'),
+      h('option', { value: 'expand' }, 'Исследовать смежное в рамках задачи'));
+    autoSel.value = aiCfg.autonomy === 'expand' ? 'expand' : 'strict';
+    const proChk = h('input', { type: 'checkbox' }); proChk.checked = aiCfg.proactivity !== false;
+    const langSel = h('select', {},
+      h('option', { value: 'ru' }, 'Русский'),
+      h('option', { value: 'en' }, 'English'));
+    langSel.value = aiCfg.language === 'en' ? 'en' : 'ru';
+    const sugChk = h('input', { type: 'checkbox' }); sugChk.checked = aiCfg.suggestions !== false;
+    const promptTa = h('textarea', { rows: 8, style: 'width:100%;font:11px monospace;background:#0e1013;color:#cfd6e4;border:1px solid #2a2e34;border-radius:6px;padding:6px' });
+    promptTa.value = aiCfg.systemPrompt || ''; promptTa.placeholder = 'Пусто = дефолтный промпт + переключатели агентности ниже';
+    const promptReset = h('button', { class: 'smx-btn' }, 'Сбросить к дефолту');
+    promptReset.addEventListener('click', () => { promptTa.value = ''; toast('Промпт сброшен к дефолту (сохрани настройки)'); });
+    const hr = () => h('div', { style: 'border-top:1px solid #2a2e34;margin:10px 0' });
     b.append(
       h('div', { class: 'smx-muted', text: 'Base URL — напрямую к API (прокси больше не нужен, CSP/CORS не мешают): api.openai.com/v1, api.deepseek.com/v1, http://localhost:11434/v1 (Ollama), openrouter.ai/api/v1' }), urlIn,
       h('div', { class: 'smx-muted', text: 'API-ключ' }), keyIn,
       h('div', { class: 'smx-muted', text: 'Модель' }), modelIn,
       h('div', { class: 'smx-muted', text: 'Temperature (0 = детерминированно)' }), tempIn,
-      h('div', { class: 'smx-muted', text: 'Max tokens' }), maxIn
+      h('div', { class: 'smx-muted', text: 'Max tokens' }), maxIn,
+      hr(),
+      h('div', { class: 'smx-muted', text: 'АГЕНТНОСТЬ' }),
+      h('div', { class: 'smx-muted', text: 'Автономность' }), autoSel,
+      h('div', {}, h('label', { style: 'display:flex;gap:6px;align-items:center;font:11px monospace;color:#cfd6e4' }, proChk, 'Проактивно предлагать инъекции')),
+      h('div', { class: 'smx-muted', text: 'Язык ответов' }), langSel,
+      h('div', {}, h('label', { style: 'display:flex;gap:6px;align-items:center;font:11px monospace;color:#cfd6e4' }, sugChk, 'Кнопки-варианты ответов (suggest_replies)')),
+      h('div', { class: 'smx-muted', text: 'Лимит раундов инструментов (120 по умолчанию)' }), roundsIn,
+      hr(),
+      h('div', { class: 'smx-muted', text: 'Системный промпт (пусто = дефолт; полностью перекрывает переключатели выше)' }), promptTa, promptReset
     );
     const testOut = h('div', { class: 'smx-muted', style: 'white-space:pre-wrap' });
     const testBtn = h('button', { class: 'smx-btn' }, 'Тест подключения');
@@ -2152,6 +2250,12 @@
         aiCfg.baseUrl = urlIn.value.trim(); aiCfg.key = keyIn.value.trim();
         aiCfg.model = modelIn.value.trim(); aiCfg.temperature = tempIn.value.trim();
         aiCfg.maxTokens = maxIn.value.trim();
+        aiCfg.roundLimit = Math.max(1, parseInt(roundsIn.value, 10) || 120);
+        aiCfg.autonomy = autoSel.value;
+        aiCfg.proactivity = proChk.checked;
+        aiCfg.language = langSel.value;
+        aiCfg.suggestions = sugChk.checked;
+        aiCfg.systemPrompt = promptTa.value.trim();
         GM_setValue(AI_STORAGE, JSON.stringify(aiCfg));
         document.querySelectorAll('.smx-modal-bg').forEach(m => m.remove());
         toast('Настройки сохранены'); renderTab();
