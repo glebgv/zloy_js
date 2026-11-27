@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZloyJS
 // @namespace    supermixer
-// @version      2.5
+// @version      2.6
 // @description  ИИ-исследователь страниц: чат с OpenAI-совместимым API, инструменты (JS, DOM, сеть), вкладка «Находки». Работает на любом сайте, CSP не мешает.
 // @author       Чебупель комнатный
 // @match        *://*/*
