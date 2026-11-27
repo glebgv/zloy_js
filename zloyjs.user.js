@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZloyJS
 // @namespace    supermixer
-// @version      2.4
+// @version      2.5
 // @description  ИИ-исследователь страниц: чат с OpenAI-совместимым API, инструменты (JS, DOM, сеть), вкладка «Находки». Работает на любом сайте, CSP не мешает.
 // @author       Чебупель комнатный
 // @match        *://*/*
@@ -1039,6 +1039,21 @@
       font: 700 13px Menlo, monospace; opacity: .95; transition: opacity .4s;
       box-shadow: 0 0 18px #dc143c55, inset 0 1px 0 #ffffff12, 0 4px 14px #000000cc;
       text-shadow: 0 0 6px #dc143c66; }
+    /* ---- настройки: табы и компактные строки ---- */
+    .smx-set-tabs { display: flex; gap: 2px; border-bottom: 1px solid #2a2e34; margin-bottom: 8px; }
+    .smx-set-tab { padding: 5px 12px; cursor: pointer; color: #8b93a1; border: 1px solid transparent;
+      border-bottom: none; border-radius: 7px 7px 0 0; font: 11px/1.2 Menlo, monospace; }
+    .smx-set-tab:hover { color: #d8dce2; }
+    .smx-set-tab.active { color: #ff5c74; background: #14161a; border-color: #2a2e34; position: relative; top: 1px; }
+    .smx-set-page { display: flex; flex-direction: column; gap: 7px; }
+    .smx-set-row { display: grid; grid-template-columns: 170px 1fr; gap: 8px; align-items: center; }
+    .smx-set-row select { width: 100%; background: #0b0c0e; color: #e8ebee; border: 1px solid #3a3f46;
+      border-radius: 8px; padding: 5px 8px; font: inherit; outline: none; }
+    .smx-set-label { color: #8b93a1; font: 11px Menlo, monospace; }
+    .smx-set-chk { display: flex; gap: 8px; align-items: center; cursor: pointer;
+      font: 11px/1.3 Menlo, monospace; color: #cfd6e4; padding: 2px 0; }
+    .smx-set-chk:hover { color: #fff; }
+    .smx-set-chk input { width: auto; accent-color: #dc143c; }
     .smx-finding { border: 1px solid #2e3238; border-radius: 10px; padding: 6px 8px; margin-bottom: 6px;
       background: #131518e0; box-shadow: inset 0 1px 0 #ffffff0a;
       transition: box-shadow .15s, border-color .15s; }
@@ -2206,30 +2221,30 @@
     langSel.value = aiCfg.language === 'en' ? 'en' : 'ru';
     const sugChk = h('input', { type: 'checkbox' }); sugChk.checked = aiCfg.suggestions !== false;
     const debugChk = h('input', { type: 'checkbox' }); debugChk.checked = !!aiCfg.debug;
-    const promptTa = h('textarea', { rows: 8, style: 'width:100%;font:11px monospace;background:#0e1013;color:#cfd6e4;border:1px solid #2a2e34;border-radius:6px;padding:6px' });
-    promptTa.value = aiCfg.systemPrompt || ''; promptTa.placeholder = 'Пусто = дефолтный промпт + переключатели агентности ниже';
+    const promptTa = h('textarea', { rows: 10, style: 'width:100%;font:11px monospace;background:#0e1013;color:#cfd6e4;border:1px solid #2a2e34;border-radius:6px;padding:6px' });
+    promptTa.value = aiCfg.systemPrompt || ''; promptTa.placeholder = 'Пусто = дефолтный промпт + переключатели вкладки «Агентность». Заполнен = полная замена.';
     const promptReset = h('button', { class: 'smx-btn' }, 'Сбросить к дефолту');
     promptReset.addEventListener('click', () => { promptTa.value = ''; toast('Промпт сброшен к дефолту (сохрани настройки)'); });
-    const hr = () => h('div', { style: 'border-top:1px solid #2a2e34;margin:10px 0' });
-    b.append(
-      h('div', { class: 'smx-muted', text: 'Base URL — напрямую к API (прокси больше не нужен, CSP/CORS не мешают): api.openai.com/v1, api.deepseek.com/v1, http://localhost:11434/v1 (Ollama), openrouter.ai/api/v1' }), urlIn,
-      h('div', { class: 'smx-muted', text: 'API-ключ' }), keyIn,
-      h('div', { class: 'smx-muted', text: 'Модель' }), modelIn,
-      h('div', { class: 'smx-muted', text: 'Temperature (0 = детерминированно)' }), tempIn,
-      h('div', { class: 'smx-muted', text: 'Max tokens' }), maxIn,
-      hr(),
-      h('div', { class: 'smx-muted', text: 'АГЕНТНОСТЬ' }),
-      h('div', { class: 'smx-muted', text: 'Автономность' }), autoSel,
-      h('div', {}, h('label', { style: 'display:flex;gap:6px;align-items:center;font:11px monospace;color:#cfd6e4' }, proChk, 'Проактивно предлагать инъекции')),
-      h('div', { class: 'smx-muted', text: 'Язык ответов' }), langSel,
-      h('div', {}, h('label', { style: 'display:flex;gap:6px;align-items:center;font:11px monospace;color:#cfd6e4' }, sugChk, 'Кнопки-варианты ответов (suggest_replies)')),
-      h('div', {}, h('label', { style: 'display:flex;gap:6px;align-items:center;font:11px monospace;color:#cfd6e4' }, debugChk, 'Отладка (вкладка «Логи»)')),
-      h('div', { class: 'smx-muted', text: 'Лимит раундов инструментов (120 по умолчанию)' }), roundsIn,
-      hr(),
-      h('div', { class: 'smx-muted', text: 'Системный промпт (пусто = дефолт; полностью перекрывает переключатели выше)' }), promptTa, promptReset
+
+    // компактная строка поля: подпись + контрол
+    const row = (label, ctrl) => h('div', { class: 'smx-set-row' },
+      h('span', { class: 'smx-set-label', text: label }), ctrl);
+    // компактная строка чекбокса: клик по всей строке переключает
+    const chkRow = (chk, label, hint) => h('label', { class: 'smx-set-chk', title: hint || '' }, chk,
+      h('span', { text: label }));
+    const hintRow = (text) => h('div', { class: 'smx-muted', style: 'margin:-4px 0 0 0', text });
+
+    // ---- вкладка «Подключение»
+    const tabConn = h('div', { class: 'smx-set-page' },
+      row('Base URL', urlIn),
+      hintRow('Напрямую к API: api.openai.com/v1, api.deepseek.com/v1, http://localhost:11434/v1 (Ollama), openrouter.ai/api/v1. Прокси не нужен — CSP/CORS не мешают.'),
+      row('API-ключ', keyIn),
+      row('Модель', modelIn),
+      row('Temperature', tempIn),
+      row('Max tokens', maxIn)
     );
     const testOut = h('div', { class: 'smx-muted', style: 'white-space:pre-wrap' });
-    const testBtn = h('button', { class: 'smx-btn' }, 'Тест подключения');
+    const testBtn = h('button', { class: 'smx-btn', style: 'align-self:flex-start' }, 'Тест подключения');
     testBtn.addEventListener('click', async () => {
       const base = urlIn.value.trim().replace(/\/+$/, '');
       const key = keyIn.value.trim(), model = modelIn.value.trim();
@@ -2260,7 +2275,41 @@
         testOut.style.color = '#f87171';
       }
     });
-    b.append(h('div', {}, testBtn), testOut);
+    tabConn.append(testBtn, testOut);
+
+    // ---- вкладка «Агентность»
+    const tabAgent = h('div', { class: 'smx-set-page' },
+      row('Автономность', autoSel),
+      hintRow('«Смежное» — ИИ может исследовать соседние направления в рамках задачи, не только буквальный вопрос.'),
+      row('Язык ответов', langSel),
+      row('Лимит раундов инструментов', roundsIn),
+      chkRow(proChk, 'Проактивно предлагать инъекции', 'ИИ сам предлагает изменить страницу (правило 11 промпта)'),
+      chkRow(sugChk, 'Кнопки-варианты ответов', 'suggest_replies: 2–4 кнопки следующего шага под ответом'),
+      chkRow(debugChk, 'Отладка (вкладка «Логи»)', 'Пишет отладочные логи и показывает вкладку «Логи»')
+    );
+
+    // ---- вкладка «Промпт»
+    const tabPrompt = h('div', { class: 'smx-set-page' },
+      h('div', { class: 'smx-muted', text: 'Системный промпт. Пусто = дефолт + переключатели вкладки «Агентность». Заполнен = полная замена (переключатели агентности не действуют, кроме «Отладки»).' }),
+      promptTa,
+      promptReset
+    );
+
+    // ---- таб-бар
+    const pages = [['conn', 'Подключение', tabConn], ['agent', 'Агентность', tabAgent], ['prompt', 'Промпт', tabPrompt]];
+    const tabBar = h('div', { class: 'smx-set-tabs' });
+    pages.forEach(([id, label, page], i) => {
+      const t = h('div', { class: 'smx-set-tab' + (i === 0 ? ' active' : ''), text: label });
+      t.addEventListener('click', () => {
+        tabBar.querySelectorAll('.smx-set-tab').forEach(x => x.classList.remove('active'));
+        t.classList.add('active');
+        pages.forEach(([, , p]) => { p.style.display = 'none'; });
+        page.style.display = '';
+      });
+      tabBar.append(t);
+      if (i > 0) page.style.display = 'none';
+    });
+    b.append(tabBar, ...pages.map(p => p[2]));
     openModal('AI settings', b, [
       h('button', { class: 'smx-btn primary', onclick: () => {
         aiCfg.baseUrl = urlIn.value.trim(); aiCfg.key = keyIn.value.trim();
